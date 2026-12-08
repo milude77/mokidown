@@ -1,0 +1,101 @@
+{
+  "id": "example.agent",
+  "name": "Moki Agent",
+  "version": "0.5.1",
+  "entry": "src/index.mjs",
+  "permissions": [
+    "network",
+    "editor.read",
+    "editor.write",
+    "workspace.read",
+    "workspace.write",
+    "commands",
+    "ui.statusBar",
+    "ui.panels",
+    "ui.notifications",
+    "clipboard.write"
+  ],
+  "fileExtensions": [
+    "md",
+    "markdown",
+    "txt"
+  ],
+  "configuration": {
+    "help": "OpenAI 兼容接口。API 地址填到版本段：OpenAI https://api.openai.com/v1，DeepSeek https://api.deepseek.com，通义千问 https://dashscope.aliyuncs.com/compatible-mode/v1，Ollama http://127.0.0.1:11434/v1。本地模型不需要鉴权时，访问密钥填任意占位符（例如 ollama）。",
+    "fields": [
+      {
+        "key": "endpoint",
+        "type": "text",
+        "label": "API 地址（含版本段）",
+        "placeholder": "https://api.deepseek.com"
+      },
+      {
+        "key": "credential",
+        "type": "secret",
+        "label": "API Key（本地模型可填占位符）"
+      },
+      {
+        "key": "model",
+        "type": "text",
+        "label": "模型名称",
+        "placeholder": "deepseek-chat"
+      },
+      {
+        "key": "chatPath",
+        "type": "text",
+        "label": "补全路径",
+        "default": "/chat/completions"
+      },
+      {
+        "key": "temperature",
+        "type": "number",
+        "label": "温度",
+        "default": 0.2,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "key": "maxTokens",
+        "type": "number",
+        "label": "最大输出 tokens",
+        "default": 4096,
+        "min": 256,
+        "max": 8192
+      },
+      {
+        "key": "maxInputChars",
+        "type": "number",
+        "label": "最大输入字符数",
+        "default": 12000,
+        "min": 1000,
+        "max": 50000
+      },
+      {
+        "key": "instructions",
+        "type": "text",
+        "label": "自定义改写指令（可选）",
+        "placeholder": "例如：语气更正式，保留专业术语"
+      },
+      {
+        "key": "allowDocumentEdits",
+        "type": "boolean",
+        "label": "允许修改文档",
+        "default": true
+      },
+      {
+        "key": "allowWorkspaceWrites",
+        "type": "boolean",
+        "label": "允许修改工作区文件（AI 工具写入磁盘）",
+        "default": false
+      },
+      {
+        "key": "allowClipboard",
+        "type": "boolean",
+        "label": "允许写入系统剪贴板",
+        "default": false
+      }
+    ]
+  },
+  "description": "Moki Agent: tool-calling AI writing agent that can read and edit workspace files, stream chat with step cards, and review edits via diff.",
+  "descriptionZh": "Moki Agent：可调用工具读写工作区与当前文档的写作 Agent；对话流式输出并展示步骤卡片，改动通过差异对比审阅；右侧面板内可快速配置。"
+}

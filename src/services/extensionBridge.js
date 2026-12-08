@@ -1,4 +1,5 @@
 import i18n from '@/i18n';
+import { Channel } from '@tauri-apps/api/core';
 import { sanitizePluginSvg } from './pluginSvg';
 import { validateStatusActions } from './pluginStatusActions';
 import { getPluginDocuments } from './pluginDocuments';
@@ -6,10 +7,12 @@ import { finishPluginCommand } from '@utils/pluginBus';
 import { invoke } from '@utils/tauriInvoke';
 import { load } from '@tauri-apps/plugin-store';
 import useEditorStore from '@store/useEditorStore';
+import useFileStore from '@store/useFileStore';
 import useHistoryStore from '@store/useHistoryStore';
 import useVersionListStore from '@store/useVersionListStore';
 import useUpdateStore from '@store/useUpdateStore';
 import usePluginContributions from '@store/usePluginContributions';
+import usePluginPanelStore from '@store/usePluginPanelStore';
 import useExtensionStore from '@store/useExtensionStore';
 import useThemeStore from '@store/useThemeStore';
 import useNotificationStore from '@store/useNotificationStore';
@@ -29,11 +32,13 @@ import {
 import { setPluginStyle, removePluginStyle, clearPluginStyles } from './pluginStyles';
 import { readPluginImageAsset, pickPluginImages } from './pluginAssets';
 import { sendToCustomEditorViews } from '@utils/pluginCustomEditorBus';
+import { sendToPanelViews } from '@utils/pluginPanelBus';
 
 export function createExtensionBridge(entry, port) {
   const { package: pkg, settings } = entry;
   let active = true;
   const pending = new Set();
+  const streams = new Map();
   let notices = [];
   const check = () => {
     if (!active) throw new Error('Plugin stopped');
@@ -41,6 +46,33 @@ export function createExtensionBridge(entry, port) {
   const permit = (permission) => {
     check();
     if (!pkg.permissions.includes(permission)) throw new Error(`PERMISSION_DENIED: ${permission}`);
+  };
+  // A configured workspace wins; otherwise follow the folder the user has open
+  // so plugins see the same tree as editor features.
+  const workspaceRoot = () => settings.workspace || useFileStore.getState().currentDir || '';
+  const resolvePanel = (panelId) => {
+    const panels = usePluginContributions
+      .getState()
+      .panels.filter((entry) => entry.pluginId === pkg.id);
+    const target =
+      typeof panelId === 'string' ? panels.find((entry) => entry.id === panelId) : panels[0];
+    if (!target) throw new Error('Unknown panel');
+    return target;
+  };
+  const serviceUrl = (path) => {
+    if (!settings.endpoint) throw new Error('Configure a service URL first');
+    if (
+      typeof path !== 'string' ||
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      path.includes('\\')
+    )
+      throw new Error('Invalid API path');
+    const base = `${settings.endpoint.replace(/\/+$/, '')}/`;
+    const url = new URL(path.slice(1), base);
+    if (!url.href.startsWith(base) || url.origin !== new URL(base).origin)
+      throw new Error('API request escaped the configured service');
+    return url;
   };
   let storage;
   let queue = Promise.resolve();
@@ -189,14 +221,14 @@ export function createExtensionBridge(entry, port) {
     }
     if (method === 'editor.listDocuments') {
       permit('editor.read');
-      return getPluginDocuments(useEditorStore.getState(), settings.workspace);
+      return getPluginDocuments(useEditorStore.getState(), workspaceRoot());
     }
     if (method === 'editor.reloadDocument') {
       permit('editor.write');
       permit('workspace.read');
       const state = useEditorStore.getState();
       const tab = state.tabs.find((item) => item.id === args.documentId);
-      const info = getPluginDocuments(state, settings.workspace).find(
+      const info = getPluginDocuments(state, workspaceRoot()).find(
         (item) => item.id === args.documentId,
       );
       if (
@@ -208,7 +240,7 @@ export function createExtensionBridge(entry, port) {
         throw new Error('Document has unsaved changes or is outside the workspace');
       const snapshot = tab.content;
       const result = await invoke('extension_workspace', {
-        root: settings.workspace,
+        root: workspaceRoot(),
         path: info.relativePath,
         action: 'read',
         content: null,
@@ -233,7 +265,7 @@ export function createExtensionBridge(entry, port) {
     }
     if (method === 'editor.readImageAsset') {
       permit('editor.read');
-      return readPluginImageAsset(args.documentId, args.src, settings.workspace);
+      return readPluginImageAsset(args.documentId, args.src, workspaceRoot());
     }
     if (method === 'editor.pickImages') {
       if (!pkg.permissions.includes('editor.write') && !pkg.permissions.includes('ui.customEditors')) {
@@ -341,6 +373,41 @@ export function createExtensionBridge(entry, port) {
         args.payload,
       );
     }
+    if (method === 'panel.register') {
+      permit('ui.panels');
+      if (!args.id || !/^[a-z0-9][a-z0-9.-]{1,80}$/i.test(args.id))
+        throw new Error('Invalid panel id');
+      if (typeof args.html !== 'string' || !args.html.trim() || args.html.length > 2 * 1024 * 1024)
+        throw new Error('Invalid panel HTML template');
+      usePluginContributions.getState().registerPanel(pkg.id, {
+        id: args.id,
+        title: String(args.title || args.id).slice(0, 80),
+        html: args.html,
+      });
+      return true;
+    }
+    if (method === 'panel.unregister') {
+      permit('ui.panels');
+      usePluginContributions.getState().removePanel(pkg.id, String(args.id || ''));
+      return true;
+    }
+    if (method === 'panel.postMessage') {
+      permit('ui.panels');
+      return sendToPanelViews(pkg.id, String(args.panelId || ''), args.payload);
+    }
+    if (method === 'panel.reveal') {
+      permit('ui.panels');
+      usePluginPanelStore.getState().reveal(`${pkg.id}:${resolvePanel(args.panelId).id}`);
+      return true;
+    }
+    if (method === 'panel.toggle') {
+      permit('ui.panels');
+      const key = `${pkg.id}:${resolvePanel(args.panelId).id}`;
+      const state = usePluginPanelStore.getState();
+      if (state.open && state.selectedKey === key) state.setOpen(false);
+      else state.reveal(key);
+      return true;
+    }
     if (method === 'styles.set') {
       permit('styles.markdown');
       setPluginStyle(pkg.id, args.id, args.target, args.css);
@@ -434,7 +501,7 @@ export function createExtensionBridge(entry, port) {
       if (typeof args.content !== 'string') throw new Error('Missing remote content');
       const state = useEditorStore.getState();
       const normalize = (value) => String(value || '').replace(/\\/g, '/');
-      const info = getPluginDocuments(state, settings.workspace).find((entry) =>
+      const info = getPluginDocuments(state, workspaceRoot()).find((entry) =>
         args.path
           ? normalize(entry.path) === normalize(args.path) ||
             entry.relativePath === normalize(args.path)
@@ -458,7 +525,7 @@ export function createExtensionBridge(entry, port) {
       if (pkg.format === 'mokidown-extension-v2') permit('editor.read');
       const state = useEditorStore.getState();
       const normalize = (value) => String(value || '').replace(/\\/g, '/');
-      const info = getPluginDocuments(state, settings.workspace).find((entry) =>
+      const info = getPluginDocuments(state, workspaceRoot()).find((entry) =>
         args.path
           ? normalize(entry.path) === normalize(args.path) ||
             entry.relativePath === normalize(args.path)
@@ -517,18 +584,7 @@ export function createExtensionBridge(entry, port) {
     }
     if (method === 'net.request') {
       permit('network');
-      if (!settings.endpoint) throw new Error('Configure a service URL first');
-      if (
-        typeof args.path !== 'string' ||
-        !args.path.startsWith('/') ||
-        args.path.startsWith('//') ||
-        args.path.includes('\\')
-      )
-        throw new Error('Invalid API path');
-      const base = `${settings.endpoint.replace(/\/+$/, '')}/`;
-      const url = new URL(args.path.slice(1), base);
-      if (!url.href.startsWith(base) || url.origin !== new URL(base).origin)
-        throw new Error('API request escaped the configured service');
+      const url = serviceUrl(args.path);
       const requestId = crypto.randomUUID();
       pending.add(requestId);
       try {
@@ -551,10 +607,69 @@ export function createExtensionBridge(entry, port) {
         pending.delete(requestId);
       }
     }
+    if (method === 'net.stream') {
+      permit('network');
+      const url = serviceUrl(args.path);
+      const streamId = String(args.streamId || '');
+      if (!/^[a-z0-9][a-z0-9_-]{7,63}$/i.test(streamId)) throw new Error('Invalid stream id');
+      if (streams.has(streamId)) throw new Error('Stream id already active');
+      const requestId = crypto.randomUUID();
+      pending.add(requestId);
+      streams.set(streamId, requestId);
+      const events = new Channel();
+      events.onmessage = (event) => {
+        if (!active) return;
+        if (event?.kind === 'status')
+          send({
+            type: 'event',
+            name: 'netStream',
+            payload: { streamId, type: 'status', status: Number(event.status) || 0 },
+          });
+        else if (event?.kind === 'chunk' && typeof event.text === 'string')
+          send({
+            type: 'event',
+            name: 'netStream',
+            payload: { streamId, type: 'chunk', text: event.text },
+          });
+      };
+      void invoke('extension_http_stream', {
+        url: url.href,
+        method: args.method || 'GET',
+        body: args.body === undefined ? null : JSON.stringify(args.body),
+        credentialId: pkg.id,
+        requestId,
+        events,
+      })
+        .then(() => {
+          pending.delete(requestId);
+          streams.delete(streamId);
+          send({ type: 'event', name: 'netStream', payload: { streamId, type: 'done' } });
+        })
+        .catch((error) => {
+          pending.delete(requestId);
+          streams.delete(streamId);
+          send({
+            type: 'event',
+            name: 'netStream',
+            payload: { streamId, type: 'error', message: String(error?.message || error) },
+          });
+        });
+      return { streamId };
+    }
+    if (method === 'net.streamCancel') {
+      const requestId = streams.get(String(args.streamId || ''));
+      if (requestId)
+        void invoke('extension_cancel_request', { requestId }).catch(() => {});
+      return true;
+    }
     if (method.startsWith('fs.')) {
       const write = ['fs.write', 'fs.delete'].includes(method);
+      const browse = ['fs.list', 'fs.search'].includes(method);
       permit(write ? 'workspace.write' : 'workspace.read');
-      if (!settings.workspace) throw new Error('Choose a workspace first');
+      // A configured workspace wins; otherwise follow the folder the user has
+      // open in the explorer so plugins see the same tree as editor features.
+      const workspace = workspaceRoot();
+      if (!workspace) throw new Error('Choose a workspace first');
       const path = String(args.path || '');
       if (
         path &&
@@ -566,11 +681,11 @@ export function createExtensionBridge(entry, port) {
       )
         throw new Error('Invalid relative path');
       if (
-        method !== 'fs.list' &&
+        !browse &&
         !pkg.fileExtensions?.some((ext) => path.toLowerCase().endsWith(`.${ext}`))
       )
         throw new Error('File type is outside plugin permissions');
-      const absolute = `${settings.workspace.replace(/[\\/]+$/, '')}/${path}`;
+      const absolute = `${workspace.replace(/[\\/]+$/, '')}/${path}`;
       const operation = async () => {
         check();
         if (write) {
@@ -581,11 +696,14 @@ export function createExtensionBridge(entry, port) {
             throw new Error('File has unsaved editor changes');
         }
         const result = await invoke('extension_workspace', {
-          root: settings.workspace,
+          root: workspace,
           path,
           action: method.slice(3),
           content: args.content ?? null,
           expectedHash: args.expectedHash ?? null,
+          query: typeof args.query === 'string' ? args.query : null,
+          depth: Number.isSafeInteger(args.depth) ? args.depth : null,
+          extensions: pkg.fileExtensions || [],
         });
         check();
         return result;
@@ -619,7 +737,7 @@ export function createExtensionBridge(entry, port) {
   let documentKey = '';
   const documentsChanged = (state) => {
     if (!active || !pkg.permissions.includes('editor.read')) return;
-    const documents = getPluginDocuments(state, settings.workspace);
+    const documents = getPluginDocuments(state, workspaceRoot());
     const key = JSON.stringify(documents);
     if (key === documentKey) return;
     documentKey = key;
@@ -658,6 +776,7 @@ export function createExtensionBridge(entry, port) {
     clearTimeout(contentTimer);
     unsubscribeTheme();
     clearPluginStyles(pkg.id);
+    streams.clear();
     port.close();
     for (const requestId of pending)
       void invoke('extension_cancel_request', { requestId }).catch(() => {});

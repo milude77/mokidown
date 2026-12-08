@@ -38,6 +38,7 @@ import useFileStore from '@store/useFileStore';
 import useConfigStore from '@store/useConfigStore';
 import useLspStore from '@store/useLspStore';
 import ExtensionHost from '@components/overlays/ExtensionHost';
+import PluginPanelHost from '@components/layout/plugin-panel/PluginPanelHost';
 import { useFileManager } from '@hooks/useFileManager';
 import { useWorkspaceDirectory } from '@hooks/useWorkspaceDirectory';
 import { hideMovedExplorerEntry } from '@/services/workspaceFiles';
@@ -1100,6 +1101,7 @@ function App({ skipCliArgs = false, onStartupReady }) {
             </RuntimeErrorBoundary>
           </>
         }
+        auxiliary={<PluginPanelHost />}
         consolePanel={<OutputConsole />}
         footer={<Footer />}
         dragOverlay={fileDrop && (

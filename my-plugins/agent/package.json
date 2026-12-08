@@ -1,0 +1,15 @@
+{
+  "name": "example.agent",
+  "version": "0.5.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node .moki.mjs dev",
+    "build": "node .moki.mjs pack",
+    "mock": "node dev/mock-server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@mokidown/sdk": "file:../../plugins/sdk"
+  }
+}

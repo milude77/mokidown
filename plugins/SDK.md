@@ -61,8 +61,9 @@ definePlugin(async (sdk) => {
 | --- | --- | --- |
 | `context()` | 无 | endpoint、workspace 布尔值、workspaceId、apiVersion、permissions；不提供密钥 |
 | `storage.get(key)` / `set(key,value)` | storage | 插件独立持久存储；key 1–80 个字母、数字、点、下划线或横线；值最大 16 MiB |
-| `workspace.list(path='')` | workspace.read | `{name,directory}[]`；只访问授权目录 |
+| `workspace.list(path='',{depth})` | workspace.read | `{name,directory,path}[]`；只访问授权目录，depth 1–4 递归 |
 | `workspace.read(path)` | workspace.read | `{content,checksum}`，不存在时均为 null |
+| `workspace.search(query,{path})` | workspace.read | `{path,line,preview}[]`；按声明扩展名匹配，≤50 条，单文件 ≤1 MiB |
 | `workspace.write(path,content,expectedHash=null)` / `delete(path,expectedHash)` | workspace.write | SHA-256 乐观锁；创建文件 expectedHash=null；拒绝覆盖未保存的编辑器内容 |
 | `net.request('/path',{method:'GET',body})` | network | `{status,data}`；只访问用户配置的服务；宿主附加密钥；不跟随携带密钥的重定向 |
 | `editor.getActiveDocument()` | editor.read | null 或 `{id,path,name,content,checksum,language}` |
@@ -148,4 +149,22 @@ v2 包使用 `apiVersion:1`、`assets.script`、`assets.styles`；包内包含 `
 | `editor.readImageAsset(documentId, src)` | `editor.read`，解析相对或工作区图片路径并返回安全 `data:` URL（≤16 MiB） |
 | `editor.pickImages(options?)` | `editor.write` 或 `ui.customEditors`，打开本地图片选择器并返回相对路径与 `data:` URL |
 | `clipboard.writeText(text)` | `clipboard.write`，写入纯文本到系统剪贴板 |
+
+## SDK 1.5 新能力（右侧面板）
+
+| 接口 | 权限与约束 |
+| --- | --- |
+| `panels.register(definition)` / `remove(id)` | `ui.panels`，注册常驻右侧栏的沙箱化 HTML 面板（`{id, title, html}`，HTML ≤2 MiB）；同一时刻只展示一个面板，多个时面板头部出现切换项 |
+| `panels.reveal(panelId?)` | `ui.panels`，展开右侧栏并聚焦指定面板 |
+| `panels.toggle(panelId?)` | `ui.panels`，面板已展开且聚焦时收起，否则展开并聚焦（状态栏按钮来回切换用） |
+| `panels.postMessage(panelId, payload)` / `onDidReceiveMessage(cb)` | `ui.panels`，与面板 iframe 双向消息；iframe CSP 为 `connect-src 'none'`，网络请求仍须走 `net.request` |
+| 面板 iframe 环境 | 与自定义编辑器 HTML 视图一致：`window.mokidownView.onMessage/postMessage`、主题同步、`view-init` 携带当前活动文档与公开配置 |
+
+## SDK 1.8 新能力（工作区检索）
+
+| 接口 | 权限与约束 |
+| --- | --- |
+| `workspace.list(path='',{depth})` | `workspace.read`，depth 1–4 递归列举，返回相对路径 |
+| `workspace.search(query,{path})` | `workspace.read`，在授权目录（或插件配置目录）内按文本查找声明扩展名的文件，返回 `{path,line,preview}`；最多 50 条命中，跳过隐藏文件、符号链接与大于 1 MiB 的文件 |
+| 工作区根目录 | 插件配置了 `workspace` 目录时使用该目录，否则跟随编辑器当前打开的文件夹；两者都没有时报错 |
 

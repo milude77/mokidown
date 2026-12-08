@@ -6,35 +6,12 @@ import { useEditorBufferContent } from '@hooks/useEditorBufferContent';
 import usePreviewFrame from '@hooks/usePreviewFrame';
 import { sendToPlugin } from '@utils/pluginBus';
 import { registerCustomEditorView } from '@utils/pluginCustomEditorBus';
+import { buildPluginViewDocument } from '@utils/pluginViewFrame';
 import { publicPluginConfiguration } from '../../../shared/plugin-api.mjs';
 import { sha256 } from '../../../shared/plugin-package.mjs';
 import ScrollEdgeShadows from './ScrollEdgeShadows';
 import PluginUiBlocks from './PluginUiBlocks';
 import './plugin-custom-editor.scss';
-
-const CSP = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline' blob:",
-  "style-src 'unsafe-inline'",
-  'img-src data: blob: https: http:',
-  'font-src data:',
-  "connect-src 'none'",
-].join('; ');
-
-const BRIDGE_SCRIPT = `<script>(function(){const l=new Set();window.addEventListener('message',function(e){if(e.source!==parent||!e.data||typeof e.data!=='object')return;if(e.data.type==='mokidown:view-theme')document.documentElement.dataset.theme=e.data.theme||'light';if(e.data.type==='mokidown:view-init'&&e.data.theme)document.documentElement.dataset.theme=e.data.theme;l.forEach(function(fn){try{fn(e.data)}catch(err){console.error(err)}});});window.mokidownView={postMessage:function(payload){parent.postMessage({type:'mokidown:view-message',payload:payload},'*');},onMessage:function(fn){l.add(fn);return function(){l.delete(fn);};}};var notify=function(){parent.postMessage({type:'mokidown:view-ready'},'*');};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',notify,{once:true});else notify();})();</script>`;
-
-function buildViewDocument(html, theme) {
-  const source = String(html || '');
-  const meta = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">`;
-  const injection = `${meta}${BRIDGE_SCRIPT}`;
-  if (/<head[^>]*>/i.test(source)) {
-    return source.replace(/<head([^>]*)>/i, `<head$1>${injection}`);
-  }
-  if (/<html[^>]*>/i.test(source)) {
-    return source.replace(/<html([^>]*)>/i, `<html$1 data-theme="${theme}"><head>${injection}</head>`);
-  }
-  return `<!doctype html><html data-theme="${theme}"><head>${injection}</head><body>${source}</body></html>`;
-}
 
 function NativeUiCustomEditor({ tab, customEditor, className = '', onReady, previewBoundsRef }) {
   const rootRef = useRef(null);
@@ -113,7 +90,7 @@ function HtmlFrameCustomEditor({ tab, customEditor, className = '', onReady }) {
 
   const { syncFrameTheme, wallpaperProps } = usePreviewFrame(frameRef, { transparent: true });
   const srcDoc = useMemo(
-    () => buildViewDocument(customEditor.html, theme),
+    () => buildPluginViewDocument(customEditor.html, theme),
     // Rebuild iframe document only when the registered HTML template changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [customEditor.html, customEditor.id, customEditor.pluginId],

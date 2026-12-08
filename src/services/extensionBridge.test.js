@@ -4,11 +4,12 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), get: vi.fn(), set: vi.fn(), s
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/plugin-store', () => ({ load: async () => ({ get: mocks.get, set: mocks.set, save: mocks.save }) }));
 vi.mock('@store/useEditorStore', () => ({ default: { getState: () => ({ tabs: [] }), subscribe: () => () => {} } }));
+vi.mock('@store/useFileStore', () => ({ default: { getState: () => ({ currentDir: '/workspace' }) } }));
 vi.mock('@utils/editorBuffer', () => ({ getBuffer: vi.fn() }));
 vi.mock('./localFileGuard', () => ({ withFileOperation: (_path, action) => action() }));
 afterEach(() => vi.clearAllMocks());
 const entry = { package: { id: 'community.service', permissions: ['network', 'workspace.read'], fileExtensions: ['md'] }, settings: { endpoint: 'https://service.test/api', workspace: '/notes' } };
-function bridge() { const port = { start: vi.fn(), close: vi.fn(), postMessage: vi.fn() }; const { dispose: stop } = createExtensionBridge(entry, port); return { port, stop }; }
+function bridge(target = entry) { const port = { start: vi.fn(), close: vi.fn(), postMessage: vi.fn() }; const { dispose: stop } = createExtensionBridge(target, port); return { port, stop }; }
 it('rejects API and file paths that escape configured resources', async () => {
   const { port, stop } = bridge();
   port.onmessage({ data: { id: 1, method: 'net.request', args: { path: '/../private' } } });
@@ -27,4 +28,20 @@ it('drops late replies and cancels pending requests after disposal', async () =>
   expect(port.close).toHaveBeenCalledTimes(1);
   expect(port.postMessage).not.toHaveBeenCalled();
   expect(mocks.invoke).toHaveBeenCalledWith('extension_cancel_request', expect.any(Object));
+});
+it('follows the open folder and forwards search/depth without a configured workspace', async () => {
+  mocks.invoke.mockResolvedValue([]);
+  const unconfigured = { ...entry, settings: { endpoint: 'https://service.test/api' } };
+  const { port, stop } = bridge(unconfigured);
+  port.onmessage({ data: { id: 1, method: 'fs.search', args: { query: 'needle', path: '' } } });
+  await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ id: 1, value: [] }));
+  expect(mocks.invoke).toHaveBeenCalledWith('extension_workspace', expect.objectContaining({
+    root: '/workspace', action: 'search', query: 'needle', extensions: ['md'],
+  }));
+  port.onmessage({ data: { id: 2, method: 'fs.list', args: { path: '', depth: 3 } } });
+  await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ id: 2, value: [] }));
+  expect(mocks.invoke).toHaveBeenCalledWith('extension_workspace', expect.objectContaining({
+    root: '/workspace', action: 'list', depth: 3,
+  }));
+  stop();
 });

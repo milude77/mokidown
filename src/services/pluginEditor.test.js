@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import useEditorStore from '@store/useEditorStore';
-import { clearBuffer, setBuffer } from '@utils/editorBuffer';
+import { clearBuffer, getBuffer, setBuffer } from '@utils/editorBuffer';
 import { getPluginDocument, applyPluginEdits, registerPluginEditor, getPluginSelection, setPluginSelection } from './pluginEditor';
 let stop;
 beforeEach(() => { vi.stubGlobal('crypto', webcrypto); useEditorStore.setState({tabs:[{id:'doc',name:'a.md',content:'hello'}],activeTabId:'doc'}); });
@@ -34,4 +34,13 @@ it('reads a requested document and guards UTF-16 selection changes with its chec
   setBuffer('doc', 'changed');
   await expect(setPluginSelection({ documentId: 'doc', expectedChecksum: snapshot.checksum, from: 0 })).rejects.toThrow('DOCUMENT_CHANGED');
   expect(select).toHaveBeenCalledTimes(1);
+});
+
+it('writes edits through the shared buffer when no source editor is mounted', async () => {
+  const doc = await getPluginDocument();
+  await applyPluginEdits({ documentId: 'doc', expectedChecksum: doc.checksum, edits: [{ from: 0, to: 5, text: 'world' }] });
+  const tab = useEditorStore.getState().tabs.find((item) => item.id === 'doc');
+  expect(getBuffer('doc')).toBe('world');
+  expect(tab).toMatchObject({ modified: true, contentRevision: 1 });
+  expect((await getPluginDocument('doc')).content).toBe('world');
 });

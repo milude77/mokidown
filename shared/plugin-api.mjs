@@ -1,4 +1,4 @@
-export const SDK_VERSION = '1.4.0';
+export const SDK_VERSION = '1.8.0';
 // This inventory drives capability discovery and the generated API reference.
 export const PLUGIN_CAPABILITIES = {
   'ui.filePresentation': { permission: 'ui.filePresentation', title: '文件列表显示', description: '读取资源管理器中已声明扩展名文件的前 4 KiB，并提供列表标签或隐藏结果。' },
@@ -8,11 +8,13 @@ export const PLUGIN_CAPABILITIES = {
   'editor.diff': { permission: 'editor.read', title: '差异与版本', description: '注入差异操作和历史列表，业务策略留在插件。' },
   'languages.register': { permission: 'languages', title: '自定义语言与高亮', description: '为自定义扩展名注册源码语言、Monarch 分词器与浅深主题配色。' },
   'ui.customEditors': { permission: 'ui.customEditors', title: '自定义文档视图', description: '为指定扩展名注册沙箱化或宿主原生组件视图，支持双向消息、图片画廊与主题同步。' },
+  'ui.panels': { permission: 'ui.panels', title: '右侧面板', description: '注册常驻右侧栏的沙箱化 HTML 面板，支持双向消息、主题与配置同步。' },
   'clipboard.write': { permission: 'clipboard.write', title: '剪贴板写入', description: '将提示词或生成的命令写入系统剪贴板。' },
-  'workspace.files': { permission: 'workspace.read', title: '授权目录', description: '列出和读取授权目录内声明的文件类型。' },
+  'workspace.files': { permission: 'workspace.read', title: '授权目录', description: '列出（支持递归深度）和读取授权目录内声明的文件类型。' },
+  'workspace.search': { permission: 'workspace.read', title: '工作区搜索', description: '在授权目录内按文本查找声明类型的文件，返回相对路径、行号与命中片段。' },
   'workspace.write': { permission: 'workspace.write', title: '文件写入', description: '通过预期校验和创建、更新或删除文件，拒绝覆盖未保存内容。' },
   'storage.manage': { permission: 'storage', title: '插件存储', description: '独立持久存储，支持读取、写入、列举及删除键。' },
-  'network.request': { permission: 'network', title: '服务请求', description: '向配置的服务发送 JSON 请求，密钥由宿主附加。' },
+  'network.request': { permission: 'network', title: '服务请求', description: '向配置的服务发送 JSON 请求或流式读取响应文本，密钥由宿主附加。' },
   'commands.register': { permission: 'commands', title: '命令', description: '注册异步命令并返回操作结果，卸载时清理。' },
   'ui.status': { permission: 'ui.statusBar', title: '状态与任务', description: '注入文档状态、菜单动作和任务进度。' },
   'ui.files': { permission: 'ui.fileIcons', title: '文件图标与标记', description: '按扩展名或路径注入 SVG 图标和状态标记。' },

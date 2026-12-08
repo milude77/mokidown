@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{ipc::Channel, AppHandle};
 
 static REQUESTS: once_cell::sync::Lazy<Mutex<HashMap<String, Arc<AtomicBool>>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
@@ -199,6 +199,166 @@ pub async fn extension_http_request(
     result
 }
 
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StreamEvent {
+    Status { status: u16 },
+    Chunk { text: String },
+}
+
+/// Streams a service response body to the plugin as UTF-8 chunks.
+///
+/// Chunks are decoded incrementally so multi-byte characters split across
+/// network reads are never corrupted.
+#[tauri::command]
+pub async fn extension_http_stream(
+    url: String,
+    method: String,
+    body: Option<String>,
+    credential_id: Option<String>,
+    request_id: Option<String>,
+    events: Channel<StreamEvent>,
+) -> Result<(), String> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    if let Some(id) = &request_id {
+        REQUESTS
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(id.clone(), cancelled.clone());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid URL")?;
+        if !["https", "http"].contains(&parsed.scheme())
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err("Service URL must use HTTP or HTTPS without embedded credentials".into());
+        }
+        if !["GET", "PUT", "POST", "DELETE"].contains(&method.as_str())
+            || body.as_ref().is_some_and(|b| b.len() > 4 * 1024 * 1024)
+        {
+            return Err("Invalid method or request too large".into());
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Plugin stopped".into());
+        }
+        let target = format!(
+            "{}:{}",
+            parsed.host_str().unwrap_or_default(),
+            parsed.port_or_known_default().unwrap_or(0)
+        );
+        let mut builder = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(300))
+            .redirect(if credential_id.is_some() {
+                reqwest::redirect::Policy::none()
+            } else {
+                reqwest::redirect::Policy::limited(5)
+            });
+        if is_local_service(&parsed) {
+            builder = builder.no_proxy();
+        }
+        let client = builder
+            .build()
+            .map_err(|_| "Could not create HTTP client")?;
+        let mut request = client.request(method.parse().map_err(|_| "Invalid method")?, parsed);
+        if let Some(id) = credential_id {
+            let token = credential(&id)?
+                .get_password()
+                .map_err(|_| "Configure the plugin access key first")?;
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body);
+        }
+        let mut response = request
+            .send()
+            .map_err(|error| connection_failure(&error, &target))?;
+        events
+            .send(StreamEvent::Status {
+                status: response.status().as_u16(),
+            })
+            .map_err(|_| "Plugin stopped")?;
+        let mut buf = [0u8; 8192];
+        let mut pending: Vec<u8> = Vec::new();
+        let mut total = 0usize;
+        loop {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err("Plugin stopped".into());
+            }
+            let read = response
+                .read(&mut buf)
+                .map_err(|_| "Could not read service response")?;
+            if read == 0 {
+                break;
+            }
+            total += read;
+            if total > 4 * 1024 * 1024 {
+                return Err("Service response exceeds 4 MiB".into());
+            }
+            pending.extend_from_slice(&buf[..read]);
+            match std::str::from_utf8(&pending) {
+                Ok(text) => {
+                    if !text.is_empty() {
+                        events
+                            .send(StreamEvent::Chunk {
+                                text: text.to_string(),
+                            })
+                            .map_err(|_| "Plugin stopped")?;
+                    }
+                    pending.clear();
+                }
+                Err(error) => {
+                    let valid = error.valid_up_to();
+                    if valid > 0 {
+                        let text = std::str::from_utf8(&pending[..valid])
+                            .unwrap_or_default()
+                            .to_string();
+                        events
+                            .send(StreamEvent::Chunk { text })
+                            .map_err(|_| "Plugin stopped")?;
+                        pending.drain(..valid);
+                    }
+                    if error.error_len().is_some() {
+                        return Err("Service response is not UTF-8".into());
+                    }
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let text = String::from_utf8(pending).map_err(|_| "Service response is not UTF-8")?;
+            events
+                .send(StreamEvent::Chunk { text })
+                .map_err(|_| "Plugin stopped")?;
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Plugin stopped".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(id) = request_id {
+        REQUESTS.lock().map_err(|e| e.to_string())?.remove(&id);
+    }
+    result
+}
+
+/// History snapshots are keyed by the editor's tab path, which never carries the
+/// Windows verbatim (`\\?\`) prefix produced by `canonicalize`.
+fn history_file_path(target: &Path) -> String {
+    let text = target.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text.to_string()
+    }
+}
+
 fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
@@ -230,6 +390,125 @@ fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+const WORKSPACE_LIST_MAX_ENTRIES: usize = 2000;
+const WORKSPACE_LIST_MAX_DEPTH: u32 = 4;
+const WORKSPACE_SEARCH_MAX_MATCHES: usize = 50;
+const WORKSPACE_SEARCH_MAX_FILES: usize = 800;
+const WORKSPACE_SEARCH_MAX_FILE_BYTES: u64 = 1024 * 1024;
+const WORKSPACE_SEARCH_PREVIEW_CHARS: usize = 160;
+
+fn relative_display(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn list_workspace(root: &Path, target: &Path, max_depth: u32) -> Vec<serde_json::Value> {
+    // Depth-limited walk so agents can map the workspace in one call.
+    let max_depth = max_depth.clamp(1, WORKSPACE_LIST_MAX_DEPTH) as usize;
+    let mut entries = Vec::new();
+    let mut stack = vec![(target.to_path_buf(), 0usize)];
+    while let Some((directory, level)) = stack.pop() {
+        let Ok(read) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            entries.push(serde_json::json!({
+                "name": name,
+                "directory": kind.is_dir(),
+                "path": relative_display(&entry.path(), root),
+            }));
+            if entries.len() >= WORKSPACE_LIST_MAX_ENTRIES {
+                return entries;
+            }
+            if kind.is_dir() && level + 1 < max_depth {
+                stack.push((entry.path(), level + 1));
+            }
+        }
+    }
+    entries
+}
+
+fn search_workspace(
+    root: &Path,
+    target: &Path,
+    needle: &str,
+    allowed: &[String],
+) -> Vec<serde_json::Value> {
+    let mut matches = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![target.to_path_buf()];
+    'walk: while let Some(directory) = stack.pop() {
+        let Ok(read) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let file = entry.path();
+            if kind.is_dir() {
+                stack.push(file);
+                continue;
+            }
+            let lowered = name.to_lowercase();
+            if !allowed
+                .iter()
+                .any(|extension| lowered.ends_with(&format!(".{extension}")))
+            {
+                continue;
+            }
+            scanned += 1;
+            if scanned > WORKSPACE_SEARCH_MAX_FILES {
+                break 'walk;
+            }
+            if entry.metadata().map(|m| m.len()).unwrap_or(0) > WORKSPACE_SEARCH_MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            for (index, line) in text.lines().enumerate() {
+                if !line.to_lowercase().contains(needle) {
+                    continue;
+                }
+                let preview: String = line
+                    .trim()
+                    .chars()
+                    .take(WORKSPACE_SEARCH_PREVIEW_CHARS)
+                    .collect();
+                matches.push(serde_json::json!({
+                    "path": relative_display(&file, root),
+                    "line": index + 1,
+                    "preview": preview,
+                }));
+                if matches.len() >= WORKSPACE_SEARCH_MAX_MATCHES {
+                    break 'walk;
+                }
+            }
+        }
+    }
+    matches
+}
+
 #[tauri::command]
 pub async fn extension_workspace(
     app: AppHandle,
@@ -238,24 +517,37 @@ pub async fn extension_workspace(
     action: String,
     content: Option<String>,
     expected_hash: Option<String>,
+    query: Option<String>,
+    depth: Option<u32>,
+    extensions: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let root_path = PathBuf::from(&root)
+            .canonicalize()
+            .map_err(|_| "Workspace is unavailable")?;
         let target = resolve_path(Path::new(&root), &path)?;
         if action == "list" {
-            let mut entries = Vec::new();
-            for entry in fs::read_dir(&target).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let kind = entry.file_type().map_err(|e| e.to_string())?;
-                if kind.is_symlink() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                entries.push(serde_json::json!({"name": name, "directory": kind.is_dir()}));
-            }
+            let entries = list_workspace(&root_path, &target, depth.unwrap_or(1));
             return Ok(serde_json::Value::Array(entries));
+        }
+        if action == "search" {
+            let needle = query.unwrap_or_default().trim().to_lowercase();
+            if needle.is_empty() {
+                return Err("Missing search query".into());
+            }
+            if needle.chars().count() > 200 {
+                return Err("Search query is too long".into());
+            }
+            let allowed: Vec<String> = extensions
+                .unwrap_or_default()
+                .into_iter()
+                .map(|extension| extension.to_lowercase())
+                .collect();
+            if allowed.is_empty() {
+                return Err("No readable file types declared".into());
+            }
+            let matches = search_workspace(&root_path, &target, &needle, &allowed);
+            return Ok(serde_json::Value::Array(matches));
         }
         if fs::metadata(&target).is_ok_and(|metadata| metadata.len() > 32 * 1024 * 1024) {
             return Err("File exceeds 32 MiB".into());
@@ -278,7 +570,7 @@ pub async fn extension_workspace(
             return Err("File changed on disk; reload before applying the operation".into());
         }
         if let Some(text) = &current {
-            crate::capture_history(&app, &target.to_string_lossy(), text, true, None)?;
+            crate::capture_history(&app, &history_file_path(&target), text, true, None)?;
         }
         if action == "delete" {
             if current.is_some() {
@@ -330,6 +622,21 @@ mod tests {
             .unwrap()
             .starts_with(directory.path().canonicalize().unwrap()));
     }
+    #[test]
+    fn history_paths_match_editor_tab_strings() {
+        assert_eq!(
+            history_file_path(Path::new(r"\\?\C:\docs\a.md")),
+            r"C:\docs\a.md"
+        );
+        assert_eq!(
+            history_file_path(Path::new(r"\\?\UNC\srv\share\a.md")),
+            r"\\srv\share\a.md"
+        );
+        assert_eq!(
+            history_file_path(Path::new("folder/a.md")),
+            "folder/a.md"
+        );
+    }
     #[cfg(unix)]
     #[test]
     fn workspace_paths_reject_symlinks() {
@@ -337,5 +644,41 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), directory.path().join("link")).unwrap();
         assert!(resolve_path(directory.path(), "link/file.md").is_err());
+    }
+    #[test]
+    fn workspace_list_walks_depth_and_reports_relative_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("notes/deep")).unwrap();
+        std::fs::write(root.join("a.md"), "a").unwrap();
+        std::fs::write(root.join("notes/b.md"), "b").unwrap();
+        std::fs::write(root.join("notes/deep/c.md"), "c").unwrap();
+        std::fs::write(root.join(".hidden.md"), "hidden").unwrap();
+        let shallow = list_workspace(&root, &root, 1);
+        let shallow_paths: Vec<_> = shallow.iter().map(|entry| entry["path"].clone()).collect();
+        assert!(shallow_paths.contains(&serde_json::json!("a.md")));
+        assert!(shallow_paths.contains(&serde_json::json!("notes")));
+        assert!(!shallow_paths.contains(&serde_json::json!("notes/b.md")));
+        assert!(!shallow_paths.contains(&serde_json::json!(".hidden.md")));
+        let deep = list_workspace(&root, &root, 3);
+        let deep_paths: Vec<_> = deep.iter().map(|entry| entry["path"].clone()).collect();
+        assert!(deep_paths.contains(&serde_json::json!("notes/b.md")));
+        assert!(deep_paths.contains(&serde_json::json!("notes/deep/c.md")));
+    }
+    #[test]
+    fn workspace_search_filters_extensions_and_reports_lines() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("notes/a.md"), "first\nfind me here\n").unwrap();
+        std::fs::write(root.join("notes/b.txt"), "find me too").unwrap();
+        std::fs::write(root.join("notes/c.log"), "find me never").unwrap();
+        let allowed = vec!["md".to_string()];
+        let matches = search_workspace(&root, &root, "find me", &allowed);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["path"], "notes/a.md");
+        assert_eq!(matches[0]["line"], 2);
+        assert_eq!(matches[0]["preview"], "find me here");
+        assert!(search_workspace(&root, &root, "find me never", &allowed).is_empty());
     }
 }

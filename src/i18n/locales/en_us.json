@@ -176,6 +176,8 @@
   "sidebar.footer.checkUpdates": "Check updates",
   "topbar.search.placeholder": "Search files, paths or content",
   "topbar.toggleSidebar": "Toggle sidebar",
+  "topbar.togglePluginPanel": "Toggle plugin panel",
+  "pluginPanel.close": "Close panel",
   "topbar.toggleToolbar": "Toggle toolbar",
   "topbar.taskList": "Task list",
   "topbar.minimize": "Minimize",

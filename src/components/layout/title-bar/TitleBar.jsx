@@ -4,6 +4,8 @@ import { Tooltip } from 'antd';
 import { appWindow } from '@utils/tauriApi';
 import { beginWindowDrag, isWindowDragExcluded } from '@utils/windowDrag';
 import useEditorStore from '@store/useEditorStore';
+import usePluginContributions from '@store/usePluginContributions';
+import usePluginPanelStore from '@store/usePluginPanelStore';
 import { useResponsiveLayout } from '@hooks/useResponsiveLayout';
 import { useNotificationHeader } from '@hooks/useNotificationHeader';
 import SearchDropdown from './SearchDropdown';
@@ -35,6 +37,9 @@ function TitleBar({ searchOpen, onOpenSearch, onCloseSearch, onRequestClose }) {
   const { t } = useTranslation();
   const headerRef = useNotificationHeader();
   const toggleSidebar = useEditorStore((state) => state.toggleSidebar);
+  const hasPluginPanel = usePluginContributions((state) => state.panels.length > 0);
+  const pluginPanelOpen = usePluginPanelStore((state) => state.open);
+  const togglePluginPanel = usePluginPanelStore((state) => state.toggle);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
@@ -123,6 +128,18 @@ function TitleBar({ searchOpen, onOpenSearch, onCloseSearch, onRequestClose }) {
 
       {isDesktopWindow && (
         <div className="titlebar__actions">
+          {hasPluginPanel && (
+            <TbBtn
+              title={t('topbar.togglePluginPanel')}
+              className={`titlebar__btn${pluginPanelOpen ? ' is-active' : ''}`}
+              onClick={togglePluginPanel}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <line x1="15" y1="3" x2="15" y2="21" />
+              </svg>
+            </TbBtn>
+          )}
           <TbBtn
             title={isPinned ? t('topbar.unpin') : t('topbar.pin')}
             className={`titlebar__btn titlebar__btn--pin${isPinned ? ' is-pinned' : ''}`}

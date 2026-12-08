@@ -47,6 +47,15 @@
     color: var(--text);
   }
 
+  &.is-active {
+    color: var(--accent);
+
+    &:hover {
+      color: var(--accent);
+      background: var(--accent-bg);
+    }
+  }
+
   &--close:hover {
     color: var(--error);
   }

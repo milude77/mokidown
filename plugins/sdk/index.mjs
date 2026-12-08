@@ -1,4 +1,4 @@
-export const SDK_VERSION = '1.4.0';
+export const SDK_VERSION = '1.8.0';
 export class PluginError extends Error {
   constructor(message, code = 'PLUGIN_ERROR') { super(message); this.name = 'PluginError'; this.code = code; }
 }
@@ -66,11 +66,49 @@ export function createPluginClient(port, { timeoutMs = 35000 } = {}) {
     notifications: { show: (message, options = {}) => rpc('notifications.show', { ...options, message }) },
     storage: { get: (key) => rpc('storage.get', { key }), set: (key, value) => rpc('storage.set', { key, value }), keys: () => rpc('storage.keys'), delete: (key) => rpc('storage.delete', { key }) },
     workspace: {
-      list: (path = '') => rpc('fs.list', { path }), read: (path) => rpc('fs.read', { path }),
+      list: (path = '', options = {}) => rpc('fs.list', { path, depth: options.depth }), read: (path) => rpc('fs.read', { path }),
       write: (path, content, expectedHash = null) => rpc('fs.write', { path, content, expectedHash }),
       delete: (path, expectedHash) => rpc('fs.delete', { path, expectedHash }),
+      search: (query, options = {}) => rpc('fs.search', { query, path: options.path || '' }),
     },
-    net: { request: (path, options = {}) => rpc('net.request', { path, ...options }) },
+    net: {
+      request: (path, options = {}) => rpc('net.request', { path, ...options }),
+      stream: (path, options = {}, handlers = {}) => {
+        if (disposed) return Promise.reject(new PluginError('Plugin stopped', 'PLUGIN_STOPPED'));
+        // The host must know the id before the first chunk arrives, so the
+        // plugin picks it and subscribes before starting the request.
+        const streamId = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        const timeoutMs = Number.isFinite(handlers.timeoutMs) ? handlers.timeoutMs : 300000;
+        return new Promise((resolve, reject) => {
+          let status = 0, text = '', settled = false;
+          const finish = (error) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            off();
+            if (error) reject(error instanceof PluginError ? error : new PluginError(String(error?.message || error)));
+            else resolve({ status, text });
+          };
+          const off = on('netStream', (payload) => {
+            if (!payload || payload.streamId !== streamId) return;
+            if (payload.type === 'status') {
+              status = Number(payload.status) || 0;
+              handlers.onStatus?.(status);
+            } else if (payload.type === 'chunk' && typeof payload.text === 'string') {
+              text += payload.text;
+              handlers.onChunk?.(payload.text);
+            } else if (payload.type === 'done') finish();
+            else if (payload.type === 'error') finish(new PluginError(payload.message || 'Stream failed'));
+          });
+          const timer = setTimeout(() => {
+            void rpc('net.streamCancel', { streamId }).catch(() => {});
+            finish(new PluginError('Plugin request timed out: net.stream', 'RPC_TIMEOUT'));
+          }, timeoutMs);
+          rpc('net.stream', { path, streamId, ...options }).catch(finish);
+        });
+      },
+      cancelStream: (streamId) => rpc('net.streamCancel', { streamId }),
+    },
     commands: { register: async (id, title, callback) => {
       const previous = commands.get(id); commands.set(id, callback);
       try { await rpc('command.register', { id, title }); }
@@ -134,6 +172,20 @@ export function createPluginClient(port, { timeoutMs = 35000 } = {}) {
         return rpc('customEditor.postMessage', args);
       },
       onDidReceiveMessage: (callback) => on('customEditorMessage', callback),
+    },
+    panels: {
+      register: async (definition) => {
+        await rpc('panel.register', definition);
+        return () => { if (!disposed) void rpc('panel.unregister', { id: definition?.id }).catch(report); };
+      },
+      remove: (id) => rpc('panel.unregister', { id }),
+      postMessage: (panelId, payload) => {
+        const args = panelId && typeof panelId === 'object' ? panelId : { panelId, payload };
+        return rpc('panel.postMessage', args);
+      },
+      reveal: (panelId) => rpc('panel.reveal', { panelId }),
+      toggle: (panelId) => rpc('panel.toggle', { panelId }),
+      onDidReceiveMessage: (callback) => on('panelMessage', callback),
     },
     clipboard: { writeText: (text) => rpc('clipboard.writeText', { text }) },
     styles: { setMarkdown: (id, css) => rpc('styles.set', { id, target: 'markdown', css }), remove: (id) => rpc('styles.remove', { id }) },

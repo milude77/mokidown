@@ -40,6 +40,8 @@ export default [
       // 否则 `eslint .` 会把临时脚本算进项目并报出一堆 no-undef。
       '.cache/**',
       '.codex-mde-server-editor/**',
+      // 示例插件里由脚手架生成的 Node 包装脚本，仅做 argv 转发。
+      'my-plugins/**/.moki.mjs',
     ],
   },
   // Browser regression tests run in Node and evaluate browser callbacks.

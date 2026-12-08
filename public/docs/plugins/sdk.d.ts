@@ -59,6 +59,8 @@ export interface CustomEditorDefinition {
   html?: string;
 }
 export interface CustomEditorMessageEvent { viewId: string; documentId: string; payload: unknown }
+export interface PanelDefinition { id: string; title?: string; html: string }
+export interface PanelMessageEvent { panelId: string; payload: unknown }
 export interface ImageAssetResult { dataUrl: string; mimeType?: string; resolvedPath: string }
 export interface PickedImageFile { name: string; path: string; absolutePath: string; mimeType?: string; dataUrl: string }
 export interface PluginApi {
@@ -77,12 +79,17 @@ export interface PluginApi {
   notifications: { show(message: string, options?: { tone?: Tone; duration?: number }): Promise<boolean> };
   storage: { get<T = unknown>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<boolean>; keys(): Promise<string[]>; delete(key: string): Promise<boolean> };
   workspace: {
-    list(path?: string): Promise<{ name: string; directory: boolean }[]>;
+    list(path?: string, options?: { depth?: number }): Promise<{ name: string; directory: boolean; path: string }[]>;
     read(path: string): Promise<{ content: string | null; checksum: string | null }>;
     write(path: string, content: string, expectedHash?: string | null): Promise<boolean>;
     delete(path: string, expectedHash: string): Promise<boolean>;
+    search(query: string, options?: { path?: string }): Promise<{ path: string; line: number; preview: string }[]>;
   };
-  net: { request<T = unknown>(path: string, options?: { method?: 'GET' | 'PUT' | 'POST' | 'DELETE'; body?: unknown }): Promise<{ status: number; data: T }> };
+  net: {
+    request<T = unknown>(path: string, options?: { method?: 'GET' | 'PUT' | 'POST' | 'DELETE'; body?: unknown }): Promise<{ status: number; data: T }>;
+    stream(path: string, options?: { method?: 'GET' | 'PUT' | 'POST' | 'DELETE'; body?: unknown }, handlers?: { onStatus?(status: number): void; onChunk?(text: string): void; timeoutMs?: number }): Promise<{ status: number; text: string }>;
+    cancelStream(streamId: string): Promise<boolean>;
+  };
   editor: {
     getActiveDocument(): Promise<PluginDocument | null>;
     getDocument(documentId: string): Promise<PluginDocument | null>;
@@ -107,6 +114,14 @@ export interface PluginApi {
     setViewModel(viewId: string, documentId: string, viewModel: PluginUiViewModel): Promise<boolean>;
     postMessage(viewId: string, documentId: string | null, payload: unknown): Promise<boolean>;
     onDidReceiveMessage(callback: (event: CustomEditorMessageEvent) => unknown): () => void;
+  };
+  panels: {
+    register(definition: PanelDefinition): Promise<() => void>;
+    remove(id: string): Promise<boolean>;
+    postMessage(panelId: string, payload: unknown): Promise<boolean>;
+    reveal(panelId?: string): Promise<boolean>;
+    toggle(panelId?: string): Promise<boolean>;
+    onDidReceiveMessage(callback: (event: PanelMessageEvent) => unknown): () => void;
   };
   clipboard: { writeText(text: string): Promise<boolean> };
   versions: { set(source: VersionSource): Promise<boolean>; remove(path: string): Promise<boolean>; onDidSelect(callback: (event: { rev: number; path?: string }) => unknown): () => void; onDidRequestRefresh(callback: (event: unknown) => unknown): () => void };

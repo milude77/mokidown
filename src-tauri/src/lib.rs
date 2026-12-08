@@ -2168,6 +2168,7 @@ pub fn run() {
             clear_recovery_snapshot,
             extensions::extension_set_credential,
             extensions::extension_http_request,
+            extensions::extension_http_stream,
             extensions::extension_cancel_request,
             extensions::extension_workspace,
             extensions::extension_delete_credential,

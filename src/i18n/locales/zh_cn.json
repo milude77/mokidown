@@ -176,6 +176,8 @@
   "sidebar.footer.checkUpdates": "检查更新",
   "topbar.search.placeholder": "搜索文件名、路径或内容",
   "topbar.toggleSidebar": "切换侧栏",
+  "topbar.togglePluginPanel": "切换插件面板",
+  "pluginPanel.close": "关闭面板",
   "topbar.toggleToolbar": "切换工具栏",
   "topbar.taskList": "任务列表",
   "topbar.minimize": "最小化",

@@ -29,6 +29,7 @@ const usePluginContributions = create((set) => ({
   languageRevision: 0,
   customEditors: [],
   customEditorModels: {},
+  panels: [],
   removeContribution: (pluginId, kind, id) => set((state) => {
     if (kind === 'commands') {
       return { commands: Object.fromEntries(Object.entries(state.commands).filter(([, entry]) => entry.pluginId !== pluginId || entry.id !== id)) };
@@ -94,6 +95,17 @@ const usePluginContributions = create((set) => ({
         [`${pluginId}:${viewId}:${documentId}`]: viewModel,
       },
     })),
+  registerPanel: (pluginId, panel) =>
+    set((state) => ({
+      panels: [
+        ...state.panels.filter((entry) => !(entry.pluginId === pluginId && entry.id === panel.id)),
+        { ...panel, pluginId },
+      ],
+    })),
+  removePanel: (pluginId, id) =>
+    set((state) => ({
+      panels: state.panels.filter((entry) => !(entry.pluginId === pluginId && entry.id === id)),
+    })),
   addFileBadge: (pluginId, badge) =>
     set((state) => ({
       fileBadges: [
@@ -153,6 +165,7 @@ const usePluginContributions = create((set) => ({
         customEditorModels: Object.fromEntries(
           Object.entries(state.customEditorModels).filter(([key]) => !key.startsWith(`${pluginId}:`)),
         ),
+        panels: state.panels.filter((item) => item.pluginId !== pluginId),
         languages: nextLanguages,
         ...(nextLanguages.length !== state.languages.length
           ? { languageRevision: state.languageRevision + 1 }

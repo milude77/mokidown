@@ -1,4 +1,4 @@
-/* global setTimeout, clearTimeout, URL */
+/* global setTimeout, clearTimeout, queueMicrotask, URL */
 import { chat, chatWithTools, friendlyError, inputLimit } from './llm.mjs';
 import {
   parseReviewResult,
@@ -22,6 +22,30 @@ const LEGACY_STATUS_IDS = [
 
 export function legacyStatusIds() {
   return [...LEGACY_STATUS_IDS];
+}
+
+// 插件主域跑在隐藏 iframe 里，setTimeout 会被浏览器节流到约 1 次/秒；
+// 用微任务合并同一网络分片里的多个 delta，面板才能实时收到增量。
+export function createPanelStream(postPanel) {
+  let text = '';
+  let scheduled = false;
+  const flush = () => {
+    scheduled = false;
+    if (!text) return;
+    const chunk = text;
+    text = '';
+    postPanel({ type: 'chat.delta', text: chunk });
+  };
+  return {
+    push(chunk) {
+      text += String(chunk || '');
+      if (!scheduled) {
+        scheduled = true;
+        queueMicrotask(flush);
+      }
+    },
+    end: flush,
+  };
 }
 
 export function createAgent(sdk, config) {
@@ -63,33 +87,6 @@ export function createAgent(sdk, config) {
     setMood(tone, text);
   };
   const postPanel = (payload) => sdk.panels.postMessage(PANEL_ID, payload).catch(() => {});
-  // Model deltas arrive per token; batch them so the panel keeps up.
-  const createPanelStream = () => {
-    let text = '';
-    let timer = null;
-    const flush = () => {
-      if (!text) return;
-      const chunk = text;
-      text = '';
-      postPanel({ type: 'chat.delta', text: chunk });
-    };
-    return {
-      push(chunk) {
-        text += String(chunk || '');
-        if (!timer) {
-          timer = setTimeout(() => {
-            timer = null;
-            flush();
-          }, 60);
-        }
-      },
-      end() {
-        clearTimeout(timer);
-        timer = null;
-        flush();
-      },
-    };
-  };
 
   async function syncStatus() {
     try {
@@ -347,7 +344,7 @@ export function createAgent(sdk, config) {
         ...history,
         { role: 'user', content: text },
       ];
-      const stream = createPanelStream();
+      const stream = createPanelStream(postPanel);
       try {
         const reply = await chatWithTools(sdk, currentConfig, messages, {
           tools: toolDefinitions(),
@@ -387,7 +384,7 @@ export function createAgent(sdk, config) {
     const action = String(payload?.action || '');
     const tasks = {
       summarize: async () => {
-        const stream = createPanelStream();
+        const stream = createPanelStream(postPanel);
         let result;
         try {
           result = await doSummarize((chunk) => stream.push(chunk));

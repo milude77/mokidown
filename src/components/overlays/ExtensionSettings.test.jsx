@@ -54,3 +54,22 @@ it('groups a colored select setting, quotes its help, and persists selections im
     unregisterPluginSender(pkg.id);
   }
 });
+
+it('toggles declared permission grants even without a configuration form', async () => {
+  const pkg = { format: 'mokidown-extension-v1', id: 'example.permissions', name: 'Permissions', version: '1.0.0', script: '', permissions: ['workspace.read', 'workspace.write'], fileExtensions: [] };
+  useExtensionStore.getState().install(pkg);
+  function PluginSettings() {
+    const entry = useExtensionStore((state) => state.installed[0]);
+    return <ExtensionSettings entry={entry} act={(action) => action()} />;
+  }
+  render(<PluginSettings />);
+  expect(screen.getByText('extensions.permissions')).toHaveClass('settings-group__label');
+  expect(screen.getByText('extensions.permissionsHint')).toBeInTheDocument();
+  expect(screen.getByText('extensions.noConfiguration')).toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: '授权目录、工作区搜索' })).toBeChecked();
+  fireEvent.click(screen.getByRole('switch', { name: '文件写入' }));
+  await waitFor(() => expect(useExtensionStore.getState().installed[0].granted).toEqual(['workspace.read']));
+  expect(screen.getByRole('switch', { name: '文件写入' })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('switch', { name: '授权目录、工作区搜索' }));
+  await waitFor(() => expect(useExtensionStore.getState().installed[0].granted).toEqual([]));
+});

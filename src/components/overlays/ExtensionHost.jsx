@@ -15,6 +15,7 @@ function ExtensionFrame({ entry }) {
   const endpoint = entry.settings?.endpoint || '';
   const workspace = entry.settings?.workspace || '';
   const credentialRevision = entry.credentialRevision || 0;
+  const grantRevision = entry.grantRevision || 0;
   useEffect(() => {
     const activeEntry = latestEntry.current;
     const frame = ref.current;
@@ -61,7 +62,7 @@ function ExtensionFrame({ entry }) {
     window.addEventListener('message', attach);
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${runnerSource} blob:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:;"><script defer src="${runner.href}"></script></head><body></body></html>`;
     return () => { clearTimeout(startupTimer); unregisterPluginSender(activeEntry.package.id); usePluginContributions.getState().clearPlugin(activeEntry.package.id); if (useHistoryStore.getState().diff?.pluginId === activeEntry.package.id) useHistoryStore.getState().clearDiff(); clearPluginStyles(activeEntry.package.id); bridge.dispose(); window.removeEventListener('message', attach); frame.srcdoc = ''; };
-  }, [entry.package, entry.development, endpoint, workspace, credentialRevision]);
+  }, [entry.package, entry.development, endpoint, workspace, credentialRevision, grantRevision]);
   return <iframe ref={ref} hidden aria-hidden="true" tabIndex={-1} title={entry.package.name} sandbox="allow-scripts" />;
 }
 

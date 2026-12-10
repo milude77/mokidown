@@ -19,6 +19,8 @@ SDK 是按能力检测的增量 API，`sdk.capabilities.get()` / `has(name)` 与
 
 插件是独立源码目录，不导入主应用内部模块。运行时 JavaScript 在无网络权限的隔离 iframe 内执行，通过消息通道调用宿主；关闭后卸载 iframe、网络请求、编辑器贡献和样式。
 
+宿主把清单里的 `permissions` 视为申请：用户在「服务插件 → 配置」里可按项撤销授权，撤销后插件重载，相关调用返回 `PERMISSION_DENIED: <权限>`。插件应据此降级或提示，不要假设声明的权限一定可用。
+
 ```json
 {
   "id": "example.reading",

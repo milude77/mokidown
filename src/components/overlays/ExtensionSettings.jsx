@@ -7,6 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@utils/tauriInvoke';
 import useExtensionStore from '@store/useExtensionStore';
+import { PLUGIN_CAPABILITIES } from '../../../shared/plugin-api.mjs';
 import { SettingGroup, SettingRow } from './SettingsFields';
 import './service-extensions.scss';
 
@@ -47,6 +48,44 @@ export default function ExtensionSettings({ entry, act }) {
   const [diagnostic, setDiagnostic] = useState('');
   const [diagnosticTone, setDiagnosticTone] = useState('success');
   const has = (type) => fields.some((field) => field.type === type);
+  const declared = entry.package.permissions || [];
+  // granted 缺省表示旧数据（全部已授权）；开关写入显式集合，关闭后宿主立即拒绝。
+  const granted = Array.isArray(entry.granted) ? entry.granted : declared;
+  const permissionRows = declared.map((permission) => {
+    const capabilities = Object.values(PLUGIN_CAPABILITIES).filter(
+      (capability) => capability.permission === permission,
+    );
+    return {
+      permission,
+      label: capabilities.map((capability) => capability.title).join('、') || permission,
+      desc: capabilities.map((capability) => capability.description).join(' '),
+    };
+  });
+  const toggleGrant = (permission, allowed) => {
+    const next = allowed
+      ? [...new Set([...granted, permission])]
+      : granted.filter((item) => item !== permission);
+    void act(async () => {
+      await useExtensionStore.getState().setGrants(entry.package.id, next);
+    });
+  };
+  const permissionSection = permissionRows.length > 0 && (
+    <>
+      <SettingGroup label={t('extensions.permissions')} />
+      {permissionRows.map((row) => (
+        <SettingRow key={row.permission} label={row.label} desc={row.desc}>
+          <Switch
+            checked={granted.includes(row.permission)}
+            aria-label={row.label}
+            onChange={(value) => toggleGrant(row.permission, value)}
+          />
+        </SettingRow>
+      ))}
+      <blockquote className="extension-settings__help">
+        {t('extensions.permissionsHint')}
+      </blockquote>
+    </>
+  );
 
   const save = async (extra = {}) => {
     const { credential: _credential, ...publicValues } = values;
@@ -60,8 +99,14 @@ export default function ExtensionSettings({ entry, act }) {
     setDiagnostic(t('extensions.configurationSaved'));
   };
 
-  // No configuration declared by the plugin: nothing to render here.
-  if (!config) return <p>{t('extensions.noConfiguration')}</p>;
+  // No configuration declared by the plugin: only the permission switches remain.
+  if (!config)
+    return (
+      <Space direction="vertical" style={{ width: '100%' }}>
+        {permissionSection}
+        <p>{t('extensions.noConfiguration')}</p>
+      </Space>
+    );
 
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
@@ -203,6 +248,7 @@ export default function ExtensionSettings({ entry, act }) {
       {typeof config.help === 'string' && config.help.trim() && (
         <blockquote className="extension-settings__help">{config.help}</blockquote>
       )}
+      {permissionSection}
       {!autoSaveSelects && <Space wrap>
         <Button size="small" icon={<SaveOutlined aria-hidden="true" />} onClick={() => act(async () => {
           await save();

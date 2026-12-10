@@ -43,9 +43,16 @@ export function createExtensionBridge(entry, port) {
   const check = () => {
     if (!active) throw new Error('Plugin stopped');
   };
+  // 生效权限 = 清单声明 ∩ 用户授权。granted 缺省表示旧数据（全部已授权）；
+  // 每次调用实时读取 store，用户撤销后下一次调用即被拒绝。
+  const has = (permission) => {
+    if (!pkg.permissions.includes(permission)) return false;
+    const current = useExtensionStore.getState().installed.find((item) => item.package.id === pkg.id);
+    return !Array.isArray(current?.granted) || current.granted.includes(permission);
+  };
   const permit = (permission) => {
     check();
-    if (!pkg.permissions.includes(permission)) throw new Error(`PERMISSION_DENIED: ${permission}`);
+    if (!has(permission)) throw new Error(`PERMISSION_DENIED: ${permission}`);
   };
   // A configured workspace wins; otherwise follow the folder the user has open
   // so plugins see the same tree as editor features.
@@ -268,7 +275,8 @@ export function createExtensionBridge(entry, port) {
       return readPluginImageAsset(args.documentId, args.src, workspaceRoot());
     }
     if (method === 'editor.pickImages') {
-      if (!pkg.permissions.includes('editor.write') && !pkg.permissions.includes('ui.customEditors')) {
+      check();
+      if (!has('editor.write') && !has('ui.customEditors')) {
         throw new Error('PERMISSION_DENIED: editor.write');
       }
       return pickPluginImages(args);

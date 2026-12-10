@@ -139,7 +139,42 @@ const useExtensionStore = create(persist((set, get) => ({
   },
   install: (pkg, { digest } = {}) => {
     const normalized = validateExtensionPackage(pkg);
-    set((state) => ({ installed: [...state.installed.filter((item) => item.package.id !== pkg.id), { package: normalized, packageDigest: digest || null, enabled: false, settings: state.installed.find((item) => item.package.id === pkg.id)?.settings || {} }] }));
+    set((state) => {
+      const previous = state.installed.find((item) => item.package.id === pkg.id);
+      // granted 缺省表示旧数据（视为全部已授权）；显式集合按新声明的权限过滤，
+      // 更新后新增的权限默认不授权。
+      const granted = Array.isArray(previous?.granted)
+        ? previous.granted.filter((permission) => normalized.permissions.includes(permission))
+        : undefined;
+      return {
+        installed: [...state.installed.filter((item) => item.package.id !== pkg.id), {
+          package: normalized,
+          packageDigest: digest || null,
+          enabled: false,
+          settings: previous?.settings || {},
+          ...(granted ? { granted } : {}),
+        }],
+      };
+    });
+  },
+  // 用户按项授权：集合必须落在插件声明的权限内；变更后 grantRevision 递增，
+  // ExtensionHost 借此重启插件帧，让已注册的贡献按新授权重建。
+  setGrants: (id, permissions) => {
+    const current = get().installed.find((item) => item.package.id === id);
+    if (!current) return false;
+    if (!Array.isArray(permissions)) throw new Error('Invalid permissions');
+    const declared = current.package.permissions || [];
+    const unique = [...new Set(permissions)];
+    if (unique.some((permission) => !declared.includes(permission)))
+      throw new Error('Permission is not declared by the plugin');
+    set((state) => ({
+      installed: state.installed.map((item) => item.package.id === id ? {
+        ...item,
+        granted: declared.filter((permission) => unique.includes(permission)),
+        grantRevision: (item.grantRevision || 0) + 1,
+      } : item),
+    }));
+    return true;
   },
   configure: async (id, settings, credential, { merge = false } = {}) => {
     await get().ensureInstalled(id);

@@ -78,3 +78,18 @@ it('retains the enabled package and settings when neither source matches the cat
   expect(previous.enabled).toBe(true);
   expect(useExtensionStore.getState().updateState.stage).toBe('error');
 });
+
+it('stores per-permission grants, validates them and filters them on updates', () => {
+  const pkg = { format: 'mokidown-extension-v1', id: 'test.grants', name: 'Grants', version: '1.0.0', permissions: ['workspace.read', 'workspace.write'], fileExtensions: [], script: '' };
+  useExtensionStore.getState().install(pkg);
+  expect(useExtensionStore.getState().installed[0].granted).toBeUndefined();
+  expect(useExtensionStore.getState().setGrants('test.grants', ['workspace.write', 'workspace.write'])).toBe(true);
+  expect(useExtensionStore.getState().installed[0]).toMatchObject({ granted: ['workspace.write'], grantRevision: 1 });
+  expect(() => useExtensionStore.getState().setGrants('test.grants', ['network'])).toThrow('not declared');
+  expect(() => useExtensionStore.getState().setGrants('test.grants', 'workspace.read')).toThrow('Invalid permissions');
+  expect(useExtensionStore.getState().setGrants('missing.plugin', [])).toBe(false);
+  useExtensionStore.getState().install({ ...pkg, version: '1.1.0' });
+  expect(useExtensionStore.getState().installed[0].granted).toEqual(['workspace.write']);
+  useExtensionStore.getState().install({ ...pkg, version: '1.2.0', permissions: ['workspace.read'] });
+  expect(useExtensionStore.getState().installed[0].granted).toEqual([]);
+});

@@ -26,3 +26,15 @@ it('creates no plugin realm while disabled and disposes the whole realm when sto
   act(() => useExtensionStore.getState().toggle(pkg.id, false));
   expect(container.querySelector('iframe')).toBeNull(); expect(mocks.stop).toHaveBeenCalledTimes(1);
 });
+
+it('restarts the plugin realm when the granted permissions change', () => {
+  vi.stubGlobal('MessageChannel', class { port1 = {}; port2 = {}; });
+  const pkg = { format: 'mokidown-extension-v1', id: 'community.grants', name: 'Granted service', version: '1', permissions: ['workspace.read'], fileExtensions: [], script: '' };
+  useExtensionStore.getState().install(pkg);
+  render(<ExtensionHost />);
+  act(() => useExtensionStore.getState().toggle(pkg.id, true));
+  expect(mocks.bridge).toHaveBeenCalledTimes(1);
+  act(() => useExtensionStore.getState().setGrants(pkg.id, []));
+  expect(mocks.stop).toHaveBeenCalledTimes(1);
+  expect(mocks.bridge).toHaveBeenCalledTimes(2);
+});

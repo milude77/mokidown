@@ -156,19 +156,33 @@ export default function PluginPanelHost() {
   const handleResizeStart = (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    // 面板内容是跨进程的沙箱 iframe：把监听挂在 window 上时，指针一旦
+    // 进入 iframe 就收不到 move/up，拖拽会卡在半路。用 pointer capture
+    // 把后续事件固定到 resizer 上。
+    const target = event.currentTarget;
     const startX = event.clientX;
     const startWidth = width;
+    let lastX = startX;
+    target.setPointerCapture?.(event.pointerId);
     const move = (moveEvent) => {
+      lastX = moveEvent.clientX;
       setDragWidth(clamp(startWidth + startX - moveEvent.clientX));
     };
-    const up = (upEvent) => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      setWidth(clamp(startWidth + startX - upEvent.clientX));
+    const finish = (endEvent) => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', finish);
+      if (target.hasPointerCapture?.(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+      }
+      // pointercancel 的坐标不可靠，沿用最后一次 move 的位置。
+      const endX = endEvent.type === 'pointercancel' ? lastX : endEvent.clientX;
+      setWidth(clamp(startWidth + startX - endX));
       setDragWidth(null);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', finish);
   };
 
   return (

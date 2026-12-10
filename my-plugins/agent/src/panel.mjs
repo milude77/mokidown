@@ -1,7 +1,6 @@
 const STYLES = `
   :root {
     color-scheme: light;
-    --bg: #ffffff;
     --bubble: #f5f5f7;
     --border: #e5e5e7;
     --text: #2c2c2e;
@@ -13,7 +12,6 @@ const STYLES = `
   }
   html[data-theme='dark'] {
     color-scheme: dark;
-    --bg: #1e1e1e;
     --bubble: #2a2a2c;
     --border: #3a3a3c;
     --text: #f5f5f7;
@@ -29,7 +27,9 @@ const STYLES = `
     margin: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
+    /* 宿主右栏在壁纸模式下是透明的；面板文档保持透明，
+       工作区底色/壁纸才能透过消息区显示出来。 */
+    background: transparent;
     color: var(--text);
     font: 13px/1.55 'Poppins', 'Source-HanSan', system-ui, -apple-system, sans-serif;
   }
